@@ -8,6 +8,8 @@ Harbor 用一份只读客户名册串起 Vite、React、Tailwind CSS、Rust Axum
 
 [缘起](#缘起) · [设计取舍](#设计取舍) · [可执行的约束](#可执行的约束) · [Lint 与格式](#lint-与格式) · [快速验收](#在全新环境中验收) · [开发手册](docs/guide.md)
 
+图解　[系统架构](#系统架构) · [开发 Workflow](#开发-workflow) · [自动化验证流程](#自动化验证流程)
+
 ## 缘起
 
 Harbor 从一个管理后台原型开始。我们想知道，当开发者或 AI Agent 改动一个字段时，项目能不能在交付前指出哪里出了问题？
@@ -19,6 +21,29 @@ Harbor 从一个管理后台原型开始。我们想知道，当开发者或 AI 
 ## 设计取舍
 
 我们用相同的 API、数据和操作场景比较过 Next.js App Router 和 Vite + React。两轮 Agent 完成任务的速度排名互换，没有足够证据判定哪一套开发更快。这份名册可以在浏览器中加载数据，选 Vite 后，前端可以直接构建为静态文件，后端只需维护 Axum。如果首屏 HTML 必须包含数据，再评估服务端渲染。
+
+### 系统架构
+
+读取名册时，Vite 把浏览器的 `GET /api/customers` 转发给 Axum。实线跟踪数据如何返回界面，虚线跟踪 Rust 如何提供编译时类型。
+
+```mermaid
+flowchart TD
+    accTitle: 系统架构
+    accDescr: Axum 通过 SQLx 读取 PostgreSQL。React 只显示通过验证的数据，否则显示错误。Rust 另通过 OpenAPI 生成 TypeScript 类型。
+    DB[("PostgreSQL<br/>customers + orders")] -->|SQLx · 只读查询| API["Axum · Rust Customer"]
+    API -->|JSON| Guard{"src/api.ts<br/>数据有效？"}
+    Guard -->|否| Error["显示错误，隐藏表格"]
+    Guard -->|是| View["React · 筛选和汇总"]
+    API -.->|utoipa| Spec["openapi.json"]
+    Spec -.->|openapi-typescript| Types["schema.d.ts"]
+    Types -.->|Customer| View
+    class API,View primary
+    class Spec,Types artifact
+    class Error caution
+    classDef primary fill:#115e59,stroke:#2dd4bf,color:#fff
+    classDef artifact fill:#1e3a5f,stroke:#60a5fa,color:#fff
+    classDef caution fill:#883914,stroke:#fb923c,color:#fff
+```
 
 | 跟踪一笔订单 | 设计决定和理由 |
 | --- | --- |
@@ -43,6 +68,29 @@ Harbor 借鉴 Lauren Tan（土豆姐，[@poteto](https://github.com/poteto)）�
 
 同样的原则也用在[只读权限](api/src/security.rs)。API 启动前检查数据库角色。测试实际发出一条不会命中数据的 `UPDATE`，确认 PostgreSQL 拒绝写入。要让不同用户共用系统，还需另外实现身份验证和数据访问授权。
 
+### 开发 Workflow
+
+先用一个正常例和一个边界例描述预期行为。修复 Bug 时，先让检查因原来的缺陷失败，再动手修正。
+
+```mermaid
+flowchart TD
+    accTitle: 开发 Workflow
+    accDescr: 修复先复现，新功能先定义结果。修改后重跑正反例，失败就修正，通过后做完整验收和扫描，再审查差异。
+    Base["记录现状和验收条件"]
+    Base -->|修复| Bug["复现错误<br/>补回归测试或 lint"]
+    Base -->|新功能| Feature["定义界面或 API 的<br/>预期结果"]
+    Bug --> Edit["只改必要的代码和契约"]
+    Feature --> Edit
+    Edit --> Test{"正反例通过？"}
+    Test -->|否| Edit
+    Test -->|是| Check["重跑原场景<br/>完整验收和安全扫描"]
+    Check -->|通过| Review["审查差异，附上结果"]
+    class Base,Review primary
+    class Bug,Feature artifact
+    classDef primary fill:#115e59,stroke:#2dd4bf,color:#fff
+    classDef artifact fill:#1e3a5f,stroke:#60a5fa,color:#fff
+```
+
 ## 在全新环境中验收
 
 在 Windows 上使用 PowerShell 7、Node.js 24、Docker Desktop 和 Compose、Microsoft Edge 及 WSL Ubuntu-24.04。在 WSL 中安装 Rust、Clippy、rustfmt 和 C 链接器。Windows 和 WSL 需要能通过本地回环地址互通。如果发行版名称不同，请设置 `HARBOR_WSL`。
@@ -57,6 +105,31 @@ npm run verify:all
 请确保端口 `55483`、`39171` 和 `4173` 空闲。验收命令会启动临时数据库和 API，检查 SQL、OpenAPI 契约、代码质量和格式，运行测试，再构建前端并用 Edge 操作。验收成功和测试失败时都会清理本次启动的服务。退出码 `0` 表示通过。
 
 npm 锁文件使用 `registry.npmmirror.com`。如果 WSL 无法连接 crates.io，请参阅[开发规范与 Workflow](docs/guide.md) 第 02 节的 Cargo 缓存方案。手册和示例界面均使用繁体中文。
+
+### 自动化验证流程
+
+两种入口共用同一套验收，任一步失败就停止。只有 `verify:all` 会清理自己启动的服务，测试失败时也会清理。`npm run security` 需要在交付前单独运行。
+
+```mermaid
+flowchart TD
+    accTitle: 自动化验证流程
+    accDescr: 临时服务和现有服务都依次验证 Rust、契约、前端质量、测试、构建和浏览器行为。单独运行机密和依赖扫描，两项都通过后才审查交付。
+    Cold["npm run verify:all<br/>检查端口<br/>启动临时 DB 和 API"]
+    Cold -->|就绪| Verify["npm run verify"]
+    Live["已有运行中的 DB 和 API"] --> Verify
+    Verify --> Rust["api:test<br/>rustfmt → Clippy<br/>→ cargo test"]
+    Rust --> Contract["contract:check<br/>OpenAPI + TypeScript"]
+    Contract --> Lint["lint → fmt → npm test<br/>Oxlint → Oxfmt → Node"]
+    Lint --> Browser["build → e2e<br/>tsc → Vite → Playwright"]
+    Scan["npm run security"] --> Secrets["Gitleaks"]
+    Secrets --> Deps["npm audit → cargo-audit"]
+    Browser -->|验收通过| Done["交付前审查"]
+    Deps -->|扫描通过| Done
+    class Verify,Scan primary
+    class Done artifact
+    classDef primary fill:#115e59,stroke:#2dd4bf,color:#fff
+    classDef artifact fill:#1e3a5f,stroke:#60a5fa,color:#fff
+```
 
 ## 试用客户名册
 
