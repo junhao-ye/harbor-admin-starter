@@ -2,21 +2,52 @@
 
 [繁體中文](README.md) · [简体中文](README.zh-CN.md) · **English**
 
-Harbor is a small, read-only customer directory. Search by name, share a status filter in the URL, and see order totals update with the visible rows. The example connects Vite, React and Tailwind CSS to a Rust API built with Axum, SQLx and PostgreSQL.
+**Harbor is an admin starter for developers and AI agents. After a change, the next person can replay the same cases and check what users see.**
+
+Try the read-only customer directory. Search by name, share a status filter in the URL, and see order totals update with the visible rows. The example connects Vite, React and Tailwind CSS to a Rust API built with Axum, SQLx and PostgreSQL.
 
 **Local demo only.** Use the sample data. There is no sign-in, per-user authorization or persistent storage. Keep the services on your machine.
 
 [Origins](#origins) · [Design choices](#design-choices) · [Executable constraints](#executable-constraints) · [Lint and formatting](#lint-and-formatting) · [Quick start](#verify-a-fresh-checkout) · [Development guide](docs/guide.md)
 
-Diagrams　[Product discovery](#product-discovery) · [System architecture](#system-architecture) · [Development workflow](#development-workflow) · [Automated verification](#automated-verification)
+Diagrams　[Three engineering layers](#three-engineering-layers) · [Product discovery](#product-discovery) · [System architecture](#system-architecture) · [Development workflow](#development-workflow) · [Automated verification](#automated-verification)
 
 ## Origins
 
-Harbor started with a question about an admin dashboard. When a developer or an AI agent changes one field, can the project tell us what broke before we ship?
+We renamed `total` to `order_total` in a prototype API. Type checking and the build passed, but all six amounts disappeared from the directory. The frontend still checked its code against old declarations. Those checks never saw the response that reached the browser.
 
-In a prototype, we renamed `total` to `order_total` in the API and left the old TypeScript declarations in place. Type checking and the build passed. All six amounts disappeared from the directory. The code agreed with its local types, but the browser received different data.
+One directory is enough to trace an order from the database to the screen. Replace it with your first feature and keep the contract generation, test commands and security checks.
 
-That experiment set the scope of Harbor. A single directory lets you trace an order all the way to the screen. Run the example first, then replace it with your first business feature.
+### Three engineering layers
+
+People set the goal, decide which risks are acceptable and approve delivery. The three layers connect that decision to an implementation and evidence a reviewer can check.
+
+```mermaid
+flowchart TD
+    accTitle: Three engineering layers
+    accDescr: People set the goal. An agent translates it into cases, implements the change in Harbor and runs the checks. Failures trigger investigation. People review the results.
+    Goal["People set the goal and scope"] --> Work["1 · Agent instructions<br/>Clarify rules and acceptance cases"]
+    Work --> App["2 · Harbor architecture<br/>Implement data, contract and UI"]
+    App --> Check["3 · Executable constraints<br/>Types, lint, tests and scans"]
+    Check -->|Fail| Trace["Identify the cause and affected rule"]
+    Trace --> Work
+    Check -->|Pass| Review["People review evidence and risk<br/>and decide whether to ship"]
+    class Goal,Review primary
+    class Work,App,Check artifact
+    class Trace caution
+    classDef primary fill:#115e59,stroke:#2dd4bf,color:#fff
+    classDef artifact fill:#1e3a5f,stroke:#60a5fa,color:#fff
+    classDef caution fill:#883914,stroke:#fb923c,color:#fff
+```
+
+| What can go wrong | How Harbor addresses it |
+| --- | --- |
+| The requested filter returns the wrong customers. | Ask the product owner which rule applies to a [zero-value order](#product-discovery) before coding. |
+| Every project repeats setup and adds services too early. | Reuse [one working data path](#system-architecture). Extract shared code when a second feature needs it. |
+| An API change breaks the UI and the next maintainer repeats the mistake. | Keep the input that exposed the bug as a [regression case](#executable-constraints) in the regular checks. |
+| “Done” leaves the revision and permissions tested unclear. | Record [verification and scans](#automated-verification) separately. Include the denied write test for the read-only role and any gaps. |
+
+An `AGENTS.md` file can guide an agent’s work. Harbor runs without global agent skills.
 
 ## Product discovery
 
@@ -44,7 +75,7 @@ flowchart TD
 
 | Feature and evidence | Observable outcome | Next step |
 | --- | --- | --- |
-| F-01 Shipped · [sample data](api/seed.sql) | With 啟用 (active) selected, `atlas` shows only Atlas Studio, total 100. Switching to 停用 (inactive) shows only Atlas Trading, total 65. | Check the intersection in [Node](src/filters.test.mjs) and the screen in [Edge](e2e/customers.spec.mjs). |
+| F-01 Shipped · [sample data](api/seed.sql) | Only rows matching both status and name count toward the total. | Check the intersection in [Node](src/filters.test.mjs) and the [visible results](#try-the-directory) in [Edge](e2e/customers.spec.mjs). |
 | F-02 Open proposal · [query](api/src/main.rs) | No orders and one zero-value order both produce `total` of 0. | Ask the product owner who qualifies before deciding whether to add a field. This filter is not available yet. |
 
 ## Design choices
@@ -86,7 +117,7 @@ The browser needs the entire directory for this calculation. Before adding pagin
 
 ## Executable constraints
 
-Harbor draws on Lauren Tan ([@poteto](https://github.com/poteto)) and the [pstack](https://github.com/cursor/plugins/blob/main/harness/pstack/claude-code/skills/poteto-mode/SKILL.md) principle of encoding lessons in the structure of a project. We call the result an **executable constraint**. Reproduce a real failure, choose a check that catches it for the right reason, then prove the fix against both the failing case and a valid input. The next developer or agent can run the same check.
+Harbor draws on Lauren Tan ([@poteto](https://github.com/poteto)) and the [pstack](https://github.com/cursor/plugins/blob/main/harness/pstack/claude-code/skills/poteto-mode/SKILL.md) practice of encoding lessons in the structure of the project. **If this bug came back tomorrow, which check would fail?** First show that the check fails for the original reason. After the fix, verify that it rejects the bad input and still accepts valid data.
 
 How do you choose a check? Use types for field relationships and lint for recurring patterns the tool can recognize in source code. Validate external data on arrival. Add a browser test when the failure only shows up through user interaction.
 
@@ -100,21 +131,22 @@ The same principle applies to [read-only access](api/src/security.rs). The API c
 
 ### Development workflow
 
-For F-01, test the [filter function](src/filters.ts) to show that inactive customers stay out of the active list. Replay the same case in the browser. For a bug, reproduce the failure first. A filter-only change should leave the API contract unchanged. [Development guide, section 05 (Traditional Chinese)](docs/guide.md#discovery)
+A change to the F-01 [filter function](src/filters.ts) alone should leave the API contract intact. See [section 05 of the guide (Traditional Chinese)](docs/guide.md#discovery) for acceptance cases. Keep directory rules local. If the same failure can affect other projects, check for gaps in existing tools before sharing a proven check in the starter.
 
 ```mermaid
 flowchart TD
     accTitle: Development workflow
-    accDescr: Use agreed cases for a feature or reproduce a bug. Encode the rule, change the affected code, then check expected and rejected inputs. Verify and scan before review.
+    accDescr: Agree on feature cases or reproduce the bug. Keep a check that detects the failure in the regular suite. Replay the case, run verification and scan before review.
     Feature["Feature<br/>Agree on acceptance cases"] --> Rule["Encode the rule<br/>Types, constraints or tests"]
     Bug["Bug fix<br/>Keep a failing example"] --> Rule
-    Rule --> Edit["Edit affected code<br/>Inspect contract changes"]
+    Rule --> Keep["Reuse or add a check<br/>Keep it in the suite"]
+    Keep --> Edit["Edit affected code<br/>Inspect contract changes"]
     Edit --> Test{"Cases pass?"}
     Test -->|No| Edit
     Test -->|Yes| Check["Replay the scenario<br/>Verify and scan"]
     Check -->|Pass| Review["Review diff and results"]
     class Rule,Review primary
-    class Bug,Feature artifact
+    class Bug,Feature,Keep artifact
     classDef primary fill:#115e59,stroke:#2dd4bf,color:#fff
     classDef artifact fill:#1e3a5f,stroke:#60a5fa,color:#fff
 ```
@@ -181,7 +213,7 @@ Stop both terminals with Ctrl+C, then run `npm run db:down`. The database is dis
 
 ## Lint and formatting
 
-Harbor uses two linters. **Oxlint** checks JavaScript and TypeScript. **Clippy** checks Rust. `npm ci` installs the frontend tools from the lockfile. If you use rustup in WSL, run `rustup component add clippy rustfmt` there to install missing components. No global AI skills are required.
+Harbor uses two linters. **Oxlint** checks JavaScript and TypeScript. **Clippy** checks Rust. `npm ci` installs the frontend tools from the lockfile. If you use rustup in WSL, run `rustup component add clippy rustfmt` there to install missing components.
 
 | Purpose | Tool and configuration | Command |
 | --- | --- | --- |
@@ -204,7 +236,7 @@ Start with the test closest to your change, then run the full suite. The [npm sc
 - Run `npm test` for filtering and API response validation. With the same database and API already running, use `npm run verify`. Restart the API after Rust changes.
 - To run the missing-amounts regression test, keep the database and API running. Run `npm run build`, then `npm run e2e -- -g 過期`. The last argument matches the Traditional Chinese test title.
 - For an intentional contract change, run `npm run contract:write` against the running database. Review [OpenAPI](openapi.json), [TypeScript types](schema.d.ts), the [response validator](src/api.ts) and [tests](src/customer.test.mjs) together.
-- Before delivery, run the separate security checks below. On Windows x64, skip the installer if Gitleaks and cargo-audit are on your PATH.
+- Run the separate security checks below before shipping code. On Windows x64, skip the installer if Gitleaks and cargo-audit are on your PATH.
 
 ```powershell
 pwsh -File tools/install-security.ps1

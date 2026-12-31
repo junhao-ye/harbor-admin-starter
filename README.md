@@ -2,21 +2,52 @@
 
 **繁體中文** · [简体中文](README.zh-CN.md) · [English](README.en.md)
 
-Harbor 用一份唯讀客戶名冊串起 Vite、React、Tailwind CSS、Rust Axum、SQLx 與 PostgreSQL。你可以搜尋客戶名稱、透過網址分享狀態篩選條件，並查看符合條件的訂單合計。
+**Harbor 是給開發者和 AI Agent 共用的管理系統起始專案。每次改動後，接手的人都能重跑相同案例，核對使用者看到的結果。**
+
+一份唯讀客戶名冊串起 Vite、React、Tailwind CSS、Rust Axum、SQLx 與 PostgreSQL。你可以搜尋客戶名稱、透過網址分享狀態篩選條件，並查看符合條件的訂單合計。
 
 **僅供本機示範。** 請使用範例資料。專案沒有登入、個別使用者授權或持久化儲存，請勿對外開放服務或接入真實客戶資料。
 
 [緣起](#緣起) · [設計取捨](#設計取捨) · [可執行的約束](#可執行的約束) · [Lint 與格式](#lint-與格式) · [快速驗收](#從乾淨環境驗收) · [開發手冊](docs/guide.md)
 
-圖解　[產品需求探索](#產品需求探索) · [系統架構](#系統架構) · [開發 Workflow](#開發-workflow) · [自動化驗證流程](#自動化驗證流程)
+圖解　[三層工程體系](#三層工程體系) · [產品需求探索](#產品需求探索) · [系統架構](#系統架構) · [開發 Workflow](#開發-workflow) · [自動化驗證流程](#自動化驗證流程)
 
 ## 緣起
 
-Harbor 從一個管理後台原型開始。我們想知道，當開發者或 AI Agent 改動一個欄位時，專案能不能在交付前指出哪裡壞了？
+原型實驗中，我們把 API 的 `total` 改成 `order_total`。型別檢查和建置都通過，名冊上六筆金額卻全是空白。前端仍拿舊宣告檢查程式，這些檢查沒有涵蓋瀏覽器收到的資料。
 
-實驗中，API 把 `total` 改成 `order_total`，前端仍使用舊的 TypeScript 宣告。型別檢查和建置都通過了，打開名冊，六筆金額卻全是空白。編譯器看到的型別和程式彼此吻合，真正送到瀏覽器的資料已經變了。
+我們只做一份名冊，讓你沿著一筆訂單從資料庫查到畫面。新專案可換掉名冊，沿用契約生成、驗證指令和安全檢查。
 
-這個案例決定了 Harbor 要保留什麼。只做一份名冊，讓一筆訂單從資料庫到畫面都有辦法核對。你可以先跑通範例，再用自己的第一個業務功能替換它。
+### 三層工程體系
+
+人決定業務目標、可接受的風險與是否交付。中間三層分別回答「要做什麼」「改哪裡」「怎麼證明」。
+
+```mermaid
+flowchart TD
+    accTitle: 三層工程體系
+    accDescr: 人決定目標，Agent 依工作規範釐清案例，在 Harbor 實作，再由可執行的約束驗證。失敗就追查原因，通過後交由人審查。
+    Goal["人決定目標與範圍"] --> Work["1 · Agent 工作規範<br/>釐清規則與驗收案例"]
+    Work --> App["2 · Harbor 工程架構<br/>實作資料、契約與畫面"]
+    App --> Check["3 · 可執行的約束<br/>型別、Lint、測試與掃描"]
+    Check -->|失敗| Trace["定位原因與受影響的規則"]
+    Trace --> Work
+    Check -->|通過| Review["人核對證據與風險<br/>決定是否交付"]
+    class Goal,Review primary
+    class Work,App,Check artifact
+    class Trace caution
+    classDef primary fill:#115e59,stroke:#2dd4bf,color:#fff
+    classDef artifact fill:#1e3a5f,stroke:#60a5fa,color:#fff
+    classDef caution fill:#883914,stroke:#fb923c,color:#fff
+```
+
+| 常見問題 | Harbor 的做法 |
+| --- | --- |
+| 需求含糊，實作後才發現名單選錯 | 先用[零元訂單](#產品需求探索)區分兩種規則，請業務負責人決定。 |
+| 新專案重做基礎建設，又提前加入不需要的服務 | 沿用[一條完整資料路徑](#系統架構)，等第二個功能確實需要共用時再抽取。 |
+| 跨層修改破壞畫面，換人後又犯同樣的錯 | 把曾經漏掉的輸入保留為[回歸案例](#可執行的約束)，隨日常驗收重跑。 |
+| 只知道「已完成」，不清楚測了哪一版、哪些權限 | [驗收與掃描](#自動化驗證流程)分開記錄，附上唯讀角色拒絕寫入的測試結果與未測範圍。 |
+
+使用 Agent 時，可由 `AGENTS.md` 指引工作方式。專案本身可直接執行，無須安裝全域技能。
 
 ## 產品需求探索
 
@@ -44,7 +75,7 @@ flowchart TD
 
 | 功能與依據 | 可觀察結果 | 下一步 |
 | --- | --- | --- |
-| F-01 已實作 · [名冊範例](api/seed.sql) | 選「啟用」後搜尋 `atlas`，只有 Atlas Studio，合計 100 元。切到「停用」後只有 Atlas Trading，合計 65 元。 | 用 [Node](src/filters.test.mjs) 核對交集，用 [Edge](e2e/customers.spec.mjs) 核對畫面。 |
+| F-01 已實作 · [名冊範例](api/seed.sql) | 狀態與名稱取交集，合計只算可見列。 | 用 [Node](src/filters.test.mjs) 核對交集，用 [Edge](e2e/customers.spec.mjs) 核對[操作結果](#操作客戶名冊)。 |
 | F-02 待決草案 · [查詢](api/src/main.rs) | 無訂單和一筆零元訂單的 `total` 都是 0。 | 請業務負責人決定誰應入選，再決定是否需要新增欄位。尚未提供此篩選。 |
 
 ## 設計取捨
@@ -86,7 +117,7 @@ flowchart TD
 
 ## 可執行的約束
 
-Harbor 借鏡 Lauren Tan（土豆姐，[@poteto](https://github.com/poteto)）在 [pstack](https://github.com/cursor/plugins/blob/main/harness/pstack/claude-code/skills/poteto-mode/SKILL.md) 裡把經驗寫進程式結構的做法。這裡把它稱為**可執行的約束**。遇到真實錯誤，先重現，再選一個能準確辨認它的檢查。修好後用同一個案例證明錯例被攔住、合法資料照常通過。下次換人或換 Agent，執行同一個指令就能驗證。
+Harbor 借鏡 Lauren Tan（土豆姐，[@poteto](https://github.com/poteto)）在 [pstack](https://github.com/cursor/plugins/blob/main/harness/pstack/claude-code/skills/poteto-mode/SKILL.md) 中把經驗寫進程式結構的做法。**如何判斷有沒有持續改善？看同樣的錯誤再發生時，哪個檢查會失敗。** 先用原案例證明檢查能辨認缺陷，再確認修復後錯誤輸入被攔下、合法資料仍通過。
 
 怎麼選檢查？能用型別表達的欄位關係交給編譯器。反覆出現、能從程式碼辨認的寫法交給 lint。外部資料在入口驗證，只有使用者操作才看得出的錯誤就補瀏覽器測試。
 
@@ -100,21 +131,22 @@ Harbor 借鏡 Lauren Tan（土豆姐，[@poteto](https://github.com/poteto)）�
 
 ### 開發 Workflow
 
-以 F-01 為例，先在 [篩選函式](src/filters.ts) 的測試中證明停用客戶不會混入啟用名單，再重跑實際畫面。修 Bug 時先讓既有或新增的案例因原缺陷失敗。若只改前端篩選，API 契約應維持不變。 [開發手冊第 05 節](docs/guide.md#discovery)
+只改 F-01 的[篩選函式](src/filters.ts)時，API 契約應維持不變。[手冊第 05 節](docs/guide.md#discovery)列出驗收案例。名冊特有的規則留在本專案。若其他專案也會遇到同類錯誤，先核對既有工具的覆蓋範圍，再把驗證有效的共通檢查回饋給模板。
 
 ```mermaid
 flowchart TD
     accTitle: 開發 Workflow
-    accDescr: 新功能從已確認案例開始，修復先重現。以測試或約束落實規則，修改後重跑案例。完整驗收與掃描都通過後，檢視差異與證據。
+    accDescr: 新功能先確認案例，修復先重現。把能辨認缺陷的檢查納入日常驗收，原路復驗並掃描後交由人審查。
     Feature["新功能<br/>確認需求與驗收案例"] --> Rule["選擇可執行的約束<br/>型別、資料限制或測試"]
     Bug["修復<br/>重現錯誤並保留錯例"] --> Rule
-    Rule --> Edit["只改相關程式<br/>契約變更先比對差異"]
+    Rule --> Keep["沿用或補上檢查<br/>納入日常驗收"]
+    Keep --> Edit["只改相關程式<br/>契約變更先比對差異"]
     Edit --> Test{"正反例符合預期？"}
     Test -->|否| Edit
     Test -->|是| Check["原路復驗<br/>完整驗收與資安掃描"]
     Check -->|通過| Review["核對變更與驗收證據"]
     class Rule,Review primary
-    class Bug,Feature artifact
+    class Bug,Feature,Keep artifact
     classDef primary fill:#115e59,stroke:#2dd4bf,color:#fff
     classDef artifact fill:#1e3a5f,stroke:#60a5fa,color:#fff
 ```
@@ -181,7 +213,7 @@ flowchart TD
 
 ## Lint 與格式
 
-本機需要兩個 linter。**Oxlint** 檢查 JS／TS，**Clippy** 檢查 Rust。`npm ci` 會按鎖檔安裝前端工具。在 WSL 使用 rustup 的開發者可用 `rustup component add clippy rustfmt` 補齊 Rust 工具。專案不依賴全域 AI 技能。
+本機需要兩個 linter。**Oxlint** 檢查 JS／TS，**Clippy** 檢查 Rust。`npm ci` 會按鎖檔安裝前端工具。在 WSL 使用 rustup 的開發者可用 `rustup component add clippy rustfmt` 補齊 Rust 工具。
 
 | 用途 | 工具與設定 | 執行方式 |
 | --- | --- | --- |
@@ -204,7 +236,7 @@ Lint 與格式檢查涵蓋 `src`、`tools`、`e2e`、根目錄的 `*.mjs` 與 Ox
 - 用 `npm test` 檢查篩選與 API 回應驗證。同一份資料庫和 API 已啟動時，執行 `npm run verify`。修改 Rust 後先重啟 API。
 - 想看空白金額的回歸案例，可在資料庫與 API 運作時先跑 `npm run build`，再跑 `npm run e2e -- -g 過期`。
 - 確定要變更契約時，在資料庫運作期間執行 `npm run contract:write`，一併核對 [OpenAPI](openapi.json)、[TypeScript 型別](schema.d.ts)、[回應驗證](src/api.ts)和[測試](src/customer.test.mjs)。
-- 交付前另執行下列資安掃描。Windows x64 若已能從 PATH 執行 Gitleaks 與 cargo-audit，可略過安裝指令。
+- 程式交付前另執行下列資安掃描。Windows x64 若已能從 PATH 執行 Gitleaks 與 cargo-audit，可略過安裝指令。
 
 ```powershell
 pwsh -File tools/install-security.ps1
