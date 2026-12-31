@@ -1,0 +1,10 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Local dependencies, generated outputs and the temporary dev password"
+paths = [
+  '''(^|[/\\])(node_modules|\.tools|\.vendor|test-results|playwright-report|dist)[/\\]''',
+  '''(^|[/\\])api[/\\]target[/\\]''',
+  '''^(\.[/\\])?\.env\.harbor$''',
+]

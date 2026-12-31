@@ -1,0 +1,16 @@
+@import "tailwindcss" source(none);
+@source "./";
+@theme {
+  --color-input: #d9d9d2;
+  --color-ring: #26766b;
+  --color-muted-foreground: #73736e;
+}
+body {
+  background: #faf9f6;
+  color: #1f302f;
+  font-family: "Segoe UI", "Microsoft JhengHei", sans-serif;
+}
+th,
+td {
+  padding: 17px clamp(10px, 2vw, 24px);
+}
