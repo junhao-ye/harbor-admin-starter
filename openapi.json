@@ -57,7 +57,9 @@
           },
           "total": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0
           }
         }
       }

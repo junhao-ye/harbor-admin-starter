@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { auditResult } from "./checks.mjs";
 
 function scanner(name) {
   const path = resolve(".tools", name + ".exe");
@@ -28,31 +29,10 @@ function run(command, argv) {
 }
 
 function audit(name, command, argv) {
-  const result = run(command, [...argv, "--json"]);
-  let data;
-  try {
-    data = JSON.parse(result.stdout);
-  } catch {
-    data = null;
-  }
-  const npm = name === "npm audit";
-  const count = npm ? data?.metadata?.vulnerabilities?.total : data?.vulnerabilities?.count;
-  if (!Number.isSafeInteger(count) || count < 0 || result.error || data?.error) {
-    report(name, 2, result.error?.code ?? "check tool and advisory service");
-    return;
-  }
-  if (count > 0) {
-    const ids = npm
-      ? Object.keys(data.vulnerabilities)
-      : data.vulnerabilities.list.map((item) => item.advisory.id);
-    report(name, 1, ids.join(", "));
-  } else if (result.status !== 0) {
-    report(name, 2, "nonzero exit");
-  } else {
-    report(name, 0, "0 known vulnerabilities");
-  }
-  if (!npm && Object.keys(data.warnings ?? {}).length) {
-    console.warn("RustSec warnings:", Object.keys(data.warnings));
+  const { code, detail, warnings } = auditResult(name, run(command, [...argv, "--json"]));
+  report(name, code, detail);
+  if (warnings?.length) {
+    console.warn("RustSec warnings:", warnings);
   }
 }
 

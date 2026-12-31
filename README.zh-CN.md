@@ -75,7 +75,7 @@ flowchart TD
 
 | 功能和依据 | 可观察结果 | 下一步 |
 | --- | --- | --- |
-| F-01 已实现 · [名册示例](api/seed.sql) | 状态和名称取交集，总额只计算可见行。 | 用 [Node](src/filters.test.mjs) 核对交集，用 [Edge](e2e/customers.spec.mjs) 核对[操作结果](#试用客户名册)。 |
+| F-01 已实现 · [名册示例](api/seed.sql) | 状态和名称取交集，总额只计算可见行。 | 用 [Node](src/filters.test.mjs) 核对交集，用 [Edge](e2e/customers.spec.mjs) 逐行核对[客户名称、状态和金额](#试用客户名册)。 |
 | F-02 待定草案 · [查询](api/src/main.rs) | 无订单和一笔零元订单的 `total` 都是 0。 | 请业务负责人决定谁应入选，再决定是否需要新增字段。尚未提供此筛选。 |
 
 ## 设计取舍
@@ -91,13 +91,13 @@ flowchart TD
     accTitle: 系统架构
     accDescr: Axum 通过 SQLx 读取 PostgreSQL。React 只显示通过验证的数据，否则显示错误。Rust 另通过 OpenAPI 生成 TypeScript 类型。 Edge 核对 F-01 的界面。
     DB[("PostgreSQL<br/>customers + orders")] -->|SQLx · 只读查询| API["Axum · Rust Customer"]
-    API -->|JSON| Guard{"src/api.ts<br/>数据有效？"}
+    API -->|JSON| Guard{"src/api.ts<br/>字段和金额有效<br/>且 ID 唯一？"}
     Guard -->|否| Error["显示错误，隐藏表格"]
     Guard -->|是| View["React · 筛选和汇总"]
     API -.->|utoipa| Spec["openapi.json"]
     Spec -.->|openapi-typescript| Types["schema.d.ts"]
     Types -.->|Customer| View
-    View ==>|F-01 · 界面验收| Proof["Playwright · Edge<br/>Atlas Studio · 100"]
+    View ==>|F-01 · 界面验收| Proof["Playwright · Edge<br/>Atlas Studio · 100<br/>Atlas Trading · 65"]
     class API,View primary
     class Spec,Types,Proof artifact
     class Error caution
@@ -110,7 +110,7 @@ flowchart TD
 | --- | --- |
 | 1. PostgreSQL 汇总 | [SQLx 查询](api/src/main.rs)用 `LEFT JOIN` 保留没有订单的客户，`COALESCE` 把空值转成 0。编译时核对 SQL，测试再确认第 6 位客户仍在名册中。 |
 | 2. Axum 返回数据 | `GET /api/customers` 返回 Rust 的 `Customer`。utoipa 生成 [OpenAPI](openapi.json)，openapi-typescript 生成 [TypeScript 声明](schema.d.ts)，前后端共用一份字段定义。 |
-| 3. 浏览器接收 JSON | [API 入口](src/api.ts)用 openapi-fetch 发送请求，验证实际字段、单笔金额和总和的安全整数范围，再把数据交给界面。 |
+| 3. 浏览器接收 JSON | [API 入口](src/api.ts)用 openapi-fetch 发送请求，核对字段和 ID 唯一性，确认每笔金额和总额都是非负安全整数，再把数据交给界面。 |
 | 4. React 显示名册 | [筛选函数](src/filters.ts)先取状态和名称搜索的交集，只汇总可见行。[界面](src/screen.tsx)使用 Tailwind CSS 和 shadcn Input，网址只保存状态筛选。 |
 
 这个做法假设浏览器拿到完整名册。如果以后分页，先定义“合计”是当前页小计还是所有符合条件的总额。直接在 SQL 中加 `LIMIT` 会改变数字的含义。
@@ -137,7 +137,7 @@ Harbor 借鉴 Lauren Tan（土豆姐，[@poteto](https://github.com/poteto)）�
 flowchart TD
     accTitle: 开发 Workflow
     accDescr: 新功能先确认案例，修复先复现。把能识别缺陷的检查纳入日常验收，原路复验并扫描后交给人审核。
-    Feature["新功能<br/>确认需求和验收案例"] --> Rule["选择可执行的约束<br/>类型、数据限制或测试"]
+    Feature["新功能<br/>用 F-01 关联验收案例"] --> Rule["选择可执行的约束<br/>类型、数据限制或测试"]
     Bug["修复<br/>复现错误并保留错例"] --> Rule
     Rule --> Keep["复用或补充检查<br/>纳入日常验收"]
     Keep --> Edit["只改相关代码<br/>契约变更先比对差异"]
@@ -174,7 +174,7 @@ npm 锁文件使用 `registry.npmmirror.com`。如果 WSL 无法连接 crates.io
 flowchart TD
     accTitle: 自动化验证流程
     accDescr: 临时服务和现有服务都依次验证 Rust、契约、前端质量、测试、构建和浏览器行为。单独运行机密和依赖扫描，交付者核对两组结果是否覆盖最终版本，缺漏时重跑。
-    Cold["npm run verify:all<br/>检查端口<br/>启动临时 DB 和 API"]
+    Cold["npm run verify:all<br/>记录源码摘要并检查端口<br/>启动临时 DB 和 API"]
     Cold -->|就绪| Verify["npm run verify"]
     Live["已有运行中的 DB 和 API"] --> Verify
     Verify --> Rust["api:test<br/>rustfmt → Clippy<br/>→ cargo test"]
@@ -183,20 +183,23 @@ flowchart TD
     Lint --> Browser["build → e2e<br/>tsc → Vite → Playwright"]
     Scan["npm run security"] --> Secrets["Gitleaks"]
     Secrets --> Deps["npm audit → cargo-audit"]
-    Browser -->|验收通过| Evidence{"覆盖最终变更？"}
+    Browser -->|冷启动通过| Scope["verify:all 清理服务后<br/>比对前后源码摘要"]
+    Scope -->|摘要一致| Evidence{"覆盖最终变更？"}
+    Browser -->|沿用已有服务| Evidence
+    Scope -->|不同| Stop["验收失败，重跑"]
     Deps -->|扫描通过| Evidence
     Evidence -->|否| Again["重跑受影响的检查"]
     Again --> Evidence
     Evidence -->|是| Done["附证据供审查"]
     class Verify,Scan primary
     class Done artifact
-    class Again caution
+    class Again,Stop caution
     classDef caution fill:#883914,stroke:#fb923c,color:#fff
     classDef primary fill:#115e59,stroke:#2dd4bf,color:#fff
     classDef artifact fill:#1e3a5f,stroke:#60a5fa,color:#fff
 ```
 
-最后的版本核对由交付者完成。测试后如果修改了 `src/filters.ts`，旧报告和旧 `dist` 都无法证明新界面正确。重新验证后，记录版本、检查范围和未完成项。
+修改 Rust、SQL 或契约后，以及交付代码前，优先运行 `npm run verify:all`。它会比对验收前后的[源码摘要](tools/checks.mjs)，不一致就失败。之后可用 `node tools/desk.mjs confirm <摘要>` 重新核对。摘要不涵盖文档、环境、构建产物或独立扫描。交付时另记提交、验证范围和缺口。
 
 ## 试用客户名册
 
@@ -227,14 +230,14 @@ flowchart TD
 - `quality/no-known-value-widening` 会拦下 `const sample: unknown = { total: 100 }`。让 TypeScript 推断已知值，把 `unknown` 留给需要验证的外部输入。
 - `quality/no-object-parameters` 会拦下 `row: object` 这种过宽的参数。名册内部可直接使用 `row: Customer`，让编译器检查字段。
 
-Lint 和格式检查覆盖 `src`、`tools`、`e2e`、根目录的 `*.mjs` 和 Oxlint 配置文件。无须再安装 ESLint、Biome 或 Prettier。Super-Linter 是可选项，只有同一阶段已有相同版本、相同范围的 Gitleaks 证据时，才用 `npm run security -- --deps-only` 跳过重复扫描。
+Lint 和格式检查覆盖 `src`、`tools`、`e2e`、根目录的 `*.mjs` 和 Oxlint 配置文件。无须再安装 ESLint、Biome 或 Prettier。Super-Linter 是可选项，只有同一阶段已有相同版本、相同范围的 Gitleaks 证据时，才用 `npm.cmd run security -- --deps-only` 跳过重复扫描。
 
 ## 修改与交付
 
 日常开发先运行与改动最相关的测试，再做完整验收。[npm scripts](package.json) 定义检查顺序，[desk.mjs](tools/desk.mjs) 负责服务启停和契约比对。
 
 - 用 `npm test` 检查筛选和 API 响应验证。同一套数据库和 API 已经运行时，执行 `npm run verify`。修改 Rust 后先重启 API。
-- 想看空白金额的回归案例，可以在数据库和 API 运行时先执行 `npm run build`，再执行 `npm run e2e -- -g 過期`。
+- 在 PowerShell 用 `npm.cmd run e2e -- --list -g F-01` 列出两个案例。数据库和 API 就绪后先运行 `npm run build`，再运行 `npm.cmd run e2e -- -g F-01`。F-01a／b 核对姓名和金额的对应关系，F-01c 拦截过期响应。
 - 确定要变更契约时，在数据库运行期间执行 `npm run contract:write`，同时核对 [OpenAPI](openapi.json)、[TypeScript 类型](schema.d.ts)、[响应验证](src/api.ts)和[测试](src/customer.test.mjs)。
 - 代码交付前单独运行以下安全扫描。Windows x64 如果已能从 PATH 运行 Gitleaks 和 cargo-audit，可跳过安装命令。
 

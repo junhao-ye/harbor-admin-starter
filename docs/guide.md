@@ -173,11 +173,11 @@ Vite 在開發和預覽時都把 `/api` 代理到 39171。交付 `dist/` 不會�
 
 | 案例 | 前提與操作 | 預期結果與檢查位置 |
 |---|---|---|
-| F-01a 正常 | 載入六位客戶，選啟用並搜尋 `atlas`。 | 只有 Atlas Studio，合計 100 元。`e2e/customers.spec.mjs` 驗證列數與金額。 |
+| F-01a 正常 | 載入六位客戶，選啟用並搜尋 `atlas`。 | 只有 Atlas Studio，合計 100 元。`e2e/customers.spec.mjs` 逐列核對姓名、狀態和金額。 |
 | F-01b 邊界 | 保留搜尋，改選停用，再改搜 `zzz`。 | 先見 Atlas Trading、65 元，接著 0 筆、0 元。`src/filters.test.mjs` 另用小型樣本核對交集。 |
 | F-01c 異常 | API 把金額欄位改成 `order_total`，缺少 `total`。 | `src/api.ts` 拒絕資料。Edge 應見「暫時無法載入客戶」，表格隱藏。 |
 
-先跑 `npm test`，其中 `src/customer.test.mjs` 也會逐組核對合計等於可見列總和。資料庫與 API 已啟動時，執行 `npm run build`，再用 `npm run e2e -- -g 搜尋交集` 或 `npm run e2e -- -g 過期` 聚焦上述畫面。改過 Rust 先重啟 API。
+PowerShell 用 `npm.cmd run e2e -- --list -g F-01` 列出兩個案例。F-01a、b 共用同一段操作，F-01c 單獨測過期回應。按第 08 節執行。只核對筆數與合計會漏掉兩位 Atlas 客戶姓名對調。
 
 ### F-02 的兩套驗收草案
 
@@ -197,8 +197,9 @@ Vite 在開發和預覽時都把 `/api` 代理到 39171。交付 `dist/` 不會�
 
 `api/init.sh` 依檔名逐一套用 `api/migrations/*.sql`。請沿用四位數前綴，例如 `0002_customer_email.sql`，之後建立 `api/reader.sql` 定義的唯讀角色，最後載入 `api/seed.sql`。已經使用的遷移保留原樣。新檔需用一份新建資料庫驗證，現有容器執行 db:up 不會自動套用新檔。
 
+- `seeded_customers` 確認 Atlas Studio 有兩筆訂單、Moss Lab 沒有訂單。即使合計不變，合併訂單或新增零元訂單都會破壞測試前提。
 - SQL 用具名欄位、明確型別與參數綁定。訂單金額由資料庫檢查非負。保留 `LEFT JOIN` 與 `COALESCE`，使沒有訂單的客戶仍有一列且金額為 0。
-- `sqlx::query_as!` 在編譯查詢時檢查欄位和型別。合法 SQL 仍可能算錯，須用已知資料檢查每列及總額。資料庫查詢失敗由 API 回傳 503。
+- `sqlx::query_as!` 在編譯查詢時檢查欄位和型別。OpenAPI 限制單筆 `total` 為 0 到 9,007,199,254,740,991。查詢失敗、單筆超界或合計超出安全範圍時，API 回傳 503。仍要核對各列與總額。
 - 查詢文字改動後，在新結構的本機資料庫上跑 `npm run sqlx:write`。它設定 `SQLX_OFFLINE_DIR` 並執行 cargo check。檢視 `api/.sqlx/` 的新增與過期檔案。此指令不會清除舊快取，也不等同於完整的離線快取一致性檢查。
 
 ### 有意變更 API 時
@@ -224,7 +225,7 @@ npm run check
 | 資料 | 這個專案的約定 | 異常時的結果 |
 |---|---|---|
 | 整體 | HTTP 成功且資料是陣列 | 顯示錯誤提示，隱藏表格 |
-| id、name、active | 有號 int32、字串、布林值 | 拒絕不完整的回應 |
+| id、name、active | 唯一的 int32 ID、字串、布林值 | 同名可接受，重複 ID 拒絕整份回應 |
 | total | 單位為元，非負安全整數，加總也要安全 | 不補零、不顯示部分金額 |
 | 空陣列或搜尋無結果 | 顯示找不到客戶與零合計 | 保留可操作的篩選欄 |
 | status | active、inactive 或全部 | 無效值按全部顯示 |
@@ -250,7 +251,7 @@ flowchart TD
     Cause --> Input
     Red -->|是| Fix["修正資料入口與錯誤處理"]
     Fix --> Bad["過期回應<br/>顯示錯誤並隱藏表格"]
-    Fix --> Good["合法回應<br/>保留零元與正確合計"]
+    Fix --> Good["合法回應<br/>驗姓名、狀態與合計"]
     Bad --> Suite["保留在 Node 與 Edge 測試<br/>隨 npm run verify 重跑"]
     Good --> Suite
     class Input,Suite primary
@@ -265,7 +266,7 @@ flowchart TD
 
 ## 08　驗證命令與攔截範圍
 
-**冷啟動用 `npm run verify:all`，開發服務已就緒用 `npm run verify`。** 兩者共用下列流程，遇到第一個失敗就停止。單獨 build 只查型別與打包。
+**改動 Rust、SQL、契約或交付程式時優先用 `npm run verify:all`。** 日常開發可用 `npm run verify` 沿用已啟動的服務，改過 Rust 先重啟 API。 兩者共用下列流程，遇到第一個失敗就停止。單獨 build 只查型別與打包。
 
 | 指令 | 驗證內容 | 不能取代的檢查 |
 |---|---|---|
@@ -273,7 +274,7 @@ flowchart TD
 | `npm run contract:check` | 從 Rust 重新生成比對 JSON、型別檔，不覆寫 | 已啟動服務實際回應 |
 | `npm run lint` | Cloudflare Oxlint 與兩條強化規則 | TS 型別、業務邏輯 |
 | `npm run fmt` | Oxfmt 唯讀檢查 | 行為、資料正確性 |
-| `npm test` | 客戶契約、邊界、篩選與可見合計 | 介面事件與代理 |
+| `npm test` | 契約、唯一性、篩選、合計、摘要與掃描判讀 | 介面事件與代理 |
 | `npm run build` | `npm run check` 後由 Vite 輸出 dist | 後端及完整回歸 |
 | `npm run e2e` | preview 讀取剛建置的檔案，Edge 操作真實名冊與攔截錯例 | 正式部署與完整無障礙稽核 |
 
@@ -284,7 +285,7 @@ flowchart TD
 ```powershell
 npm test
 npm run build
-npm run e2e -- -g 過期
+npm.cmd run e2e -- -g F-01
 npm run verify
 ```
 
@@ -343,7 +344,7 @@ npm run security
 
 ### 與 Super-Linter 分工
 
-本機預設跑三項。只有同一階段已由 Super-Linter 提供同版、同範圍的 Gitleaks 證據時，才使用 `npm run security -- --deps-only`。此模式會明列 Gitleaks 未執行，交付附上另一份證據。其餘 lint、格式和既有 CI 不變。
+本機預設跑三項。只有同一階段已由 Super-Linter 提供同版、同範圍的 Gitleaks 證據時，才使用 `npm.cmd run security -- --deps-only`。此模式會明列 Gitleaks 未執行，交付附上另一份證據。其餘 lint、格式和既有 CI 不變。
 
 `.env.harbor` 只供本機使用。不要將它和 .tools、容器環境或未遮蔽日誌放入版本控制或交付包。保護 Docker 管理權限，開發密碼仍可被有權檢視程序或容器的人員讀取。
 
@@ -386,17 +387,17 @@ Invoke-RestMethod http://127.0.0.1:5173/api/customers
 | 正常資料 | 全部 6 筆／2965 元，啟用 3 筆／2800 元，停用 3 筆／165 元 |
 | 業務邊界 | Moss Lab 沒有訂單仍為 0 元。無結果時 0 筆／0 元 |
 | 操作 | 刷新保留狀態，搜尋與狀態取交集，其他網址參數保留，390 px 無整頁橫向溢位 |
-| 失敗處理 | 過期欄位、負數、字串金額、合計超出安全範圍、HTTP 503 都顯示錯誤 |
-| 工具 | 驗收退出 0，Rust 5、Node 3、Edge 4。分開記錄掃描結果與缺口 |
+| 失敗處理 | 過期欄位、重複 ID、負數、字串金額、合計超界、斷線或 HTTP 503 皆報錯。空名冊顯示零筆 |
+| 工具 | 驗收退出 0，Rust 6、Node 6、Edge 5。分開記錄掃描結果與缺口 |
 
 ### 從驗證結果追到交付版本
 
 - **程式變更**　記錄需求或缺陷、重現步驟、修改範圍、生成檔差異及相容性。列出定向、完整驗收、畫面與獨立掃描的結果，附未測範圍、風險與回復方式。
-- **最終核對**　記下受測提交與未提交差異。若之後修改來源、設定、依賴或選檔範圍，重跑受影響的檢查。例如改了 `src/filters.ts`，舊 `dist` 的 Edge 結果就不適用。修復或精簡後仍需同環境完整回歸與行為對照。
+- **最終核對**　記下受測提交與未提交差異。`verify:all` 比對驗收前後的來源摘要，變動就失敗。以 `Verification inputs` 後的值取代 `<摘要>`，執行 `node tools/desk.mjs confirm <摘要>`。不符時重跑。修復或精簡後仍需同環境完整回歸與行為對照。
 - **純文件**　核對命令、路徑、章節連結與相關範例。若修改三語 README 或 Mermaid，核對三語流程、實際渲染及導覽。文件核對結果只代表本次文件範圍。
 - **透過 PR 交付**　確認目標分支、檔案差異與已驗證的提交相符，檢查既有審查及 CI 結果。公開前排除機密、個資和本機產物，保留第三方聲明。合併後核對遠端內容。
 
-> 版本與範圍由交付者核對。Harbor 的 npm 指令不會自動作廢舊報告、核准 PR 或發布。結果過期、檢查未完成及未涵蓋的情境都要明列。
+> `tools/checks.mjs` 列出選檔，包含原始碼、測試、契約、鎖檔及主要設定。摘要不涵蓋文件、環境、`dist`、服務或獨立掃描。`verify` 不產生摘要。過期或未測項目須明列。
 
 ### 從範例進入實際產品
 

@@ -26,6 +26,8 @@ test("客戶回應符合 OpenAPI 必填欄位、型別與數值邊界", async (t
   }
   assert.equal(properties.id.format, "int32");
   assert.equal(properties.total.format, "int64");
+  assert.equal(properties.total.minimum, 0);
+  assert.equal(properties.total.maximum, Number.MAX_SAFE_INTEGER);
   for (const id of [-2_147_483_648, 2_147_483_647]) {
     const row = { ...valid, id, total: Number.MAX_SAFE_INTEGER };
     assert.deepEqual(await read(row), [row]);
@@ -35,6 +37,17 @@ test("客戶回應符合 OpenAPI 必填欄位、型別與數值邊界", async (t
   }
   for (const total of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
     await assert.rejects(read({ ...valid, total }), /Invalid customer response/, String(total));
+  }
+});
+
+test("同名客戶可以並存，但重複 ID 不可重複計入名冊", async (t) => {
+  const first = { id: 1, name: "Atlas", active: true, total: 100 };
+  let rows = [first, { ...first, id: 2 }];
+  t.mock.method(globalThis, "fetch", () => Promise.resolve(Response.json(rows)));
+  assert.deepEqual(await customers("http://localhost"), rows);
+  for (const total of [100, 65]) {
+    rows = [first, { ...first, total }];
+    await assert.rejects(customers("http://localhost"), /Invalid customer response/);
   }
 });
 

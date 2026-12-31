@@ -75,7 +75,7 @@ flowchart TD
 
 | Feature and evidence | Observable outcome | Next step |
 | --- | --- | --- |
-| F-01 Shipped · [sample data](api/seed.sql) | Only rows matching both status and name count toward the total. | Check the intersection in [Node](src/filters.test.mjs) and the [visible results](#try-the-directory) in [Edge](e2e/customers.spec.mjs). |
+| F-01 Shipped · [sample data](api/seed.sql) | Only rows matching both status and name count toward the total. | Check the intersection in [Node](src/filters.test.mjs) and the [name, status and amount on each row](#try-the-directory) in [Edge](e2e/customers.spec.mjs). |
 | F-02 Open proposal · [query](api/src/main.rs) | No orders and one zero-value order both produce `total` of 0. | Ask the product owner who qualifies before deciding whether to add a field. This filter is not available yet. |
 
 ## Design choices
@@ -91,13 +91,13 @@ flowchart TD
     accTitle: System architecture
     accDescr: Axum reads PostgreSQL via SQLx. React shows validated rows or an error. Rust also supplies TypeScript types through OpenAPI. Edge checks F-01 on screen.
     DB[("PostgreSQL<br/>customers + orders")] -->|SQLx · read only| API["Axum · Rust Customer"]
-    API -->|JSON| Guard{"src/api.ts<br/>Valid response?"}
+    API -->|JSON| Guard{"src/api.ts<br/>Valid fields and totals<br/>with distinct IDs?"}
     Guard -->|No| Error["Show error, hide table"]
     Guard -->|Yes| View["React · filter and sum"]
     API -.->|utoipa| Spec["openapi.json"]
     Spec -.->|openapi-typescript| Types["schema.d.ts"]
     Types -.->|Customer| View
-    View ==>|F-01 · UI check| Proof["Playwright · Edge<br/>Atlas Studio · 100"]
+    View ==>|F-01 · UI check| Proof["Playwright · Edge<br/>Atlas Studio · 100<br/>Atlas Trading · 65"]
     class API,View primary
     class Spec,Types,Proof artifact
     class Error caution
@@ -110,7 +110,7 @@ flowchart TD
 | --- | --- |
 | 1. PostgreSQL computes totals | The [SQLx query](api/src/main.rs) uses `LEFT JOIN` to keep customers without orders and `COALESCE` to return zero. SQLx checks the query at compile time. A test checks that customer 6 still appears. |
 | 2. Axum returns rows | `GET /api/customers` returns Rust `Customer` values. utoipa generates [OpenAPI](openapi.json) and openapi-typescript generates [TypeScript declarations](schema.d.ts) from that contract. |
-| 3. The browser receives JSON | The [API client](src/api.ts) uses openapi-fetch, checks the fields in the response and ensures each amount and the sum fit within JavaScript’s safe integer range. |
+| 3. The browser receives JSON | The [API client](src/api.ts) uses openapi-fetch, checks fields and unique IDs, and verifies that each amount and the sum are nonnegative safe integers. |
 | 4. React renders the directory | The [filter function](src/filters.ts) combines status and name search, then sums the visible rows. The [screen](src/screen.tsx) uses Tailwind CSS and a shadcn Input. Only the status filter goes into the URL. |
 
 The browser needs the entire directory for this calculation. Before adding pagination, decide whether the total covers the current page or all matching rows. Adding a SQL `LIMIT` alone would change what the total means.
@@ -137,7 +137,7 @@ A change to the F-01 [filter function](src/filters.ts) alone should leave the AP
 flowchart TD
     accTitle: Development workflow
     accDescr: Agree on feature cases or reproduce the bug. Keep a check that detects the failure in the regular suite. Replay the case, run verification and scan before review.
-    Feature["Feature<br/>Agree on acceptance cases"] --> Rule["Encode the rule<br/>Types, constraints or tests"]
+    Feature["Feature<br/>Link cases to F-01"] --> Rule["Encode the rule<br/>Types, constraints or tests"]
     Bug["Bug fix<br/>Keep a failing example"] --> Rule
     Rule --> Keep["Reuse or add a check<br/>Keep it in the suite"]
     Keep --> Edit["Edit affected code<br/>Inspect contract changes"]
@@ -174,7 +174,7 @@ Both entry points run the same checks and stop at the first failure. Only `verif
 flowchart TD
     accTitle: Automated verification
     accDescr: Temporary and existing services use the same Rust, contract, frontend, build and browser checks. Review both sets of results against the final revision and rerun affected checks if needed.
-    Cold["npm run verify:all<br/>Check ports and start<br/>temporary DB and API"]
+    Cold["npm run verify:all<br/>Hash inputs and check ports<br/>Start temporary DB and API"]
     Cold -->|Ready| Verify["npm run verify"]
     Live["DB and API running"] --> Verify
     Verify --> Rust["api:test<br/>rustfmt → Clippy<br/>→ cargo test"]
@@ -183,20 +183,23 @@ flowchart TD
     Lint --> Browser["build → e2e<br/>tsc → Vite → Playwright"]
     Scan["npm run security"] --> Secrets["Gitleaks"]
     Secrets --> Deps["npm audit → cargo-audit"]
-    Browser -->|Tests pass| Evidence{"Current results?"}
+    Browser -->|Fresh run passed| Scope["verify:all cleans up<br/>and compares input hashes"]
+    Scope -->|Match| Evidence{"Current results?"}
+    Browser -->|Live run passed| Evidence
+    Scope -->|Mismatch| Stop["Fail and rerun"]
     Deps -->|Scans pass| Evidence
     Evidence -->|No| Again["Rerun affected checks"]
     Again --> Evidence
     Evidence -->|Yes| Done["Attach results for review"]
     class Verify,Scan primary
     class Done artifact
-    class Again caution
+    class Again,Stop caution
     classDef caution fill:#883914,stroke:#fb923c,color:#fff
     classDef primary fill:#115e59,stroke:#2dd4bf,color:#fff
     classDef artifact fill:#1e3a5f,stroke:#60a5fa,color:#fff
 ```
 
-The person preparing delivery checks the revision. If `src/filters.ts` changed after the run, the old report and `dist` cannot establish what the new UI shows. Recheck the change and record the revision, coverage and any gaps.
+Prefer `npm run verify:all` after changing Rust, SQL or the contract and before shipping code. It fails if the [input digest](tools/checks.mjs) changes during verification. Run `node tools/desk.mjs confirm <digest>` with the recorded value to recheck later. The digest excludes docs, environment, build output and separate scans. Record the revision, scope and gaps at handoff.
 
 ## Try the directory
 
@@ -227,14 +230,14 @@ The two extra rules keep type information that the code already has.
 - `quality/no-known-value-widening` flags `const sample: unknown = { total: 100 }`. Let TypeScript infer the known value and reserve `unknown` for external input that needs validation.
 - `quality/no-object-parameters` flags a parameter such as `row: object`. Inside the directory, use `row: Customer` so the compiler can check field access.
 
-The lint and format commands cover `src`, `tools`, `e2e`, root `*.mjs` files and the Oxlint config. You can skip ESLint, Biome and Prettier. Super-Linter is optional. Use `npm run security -- --deps-only` only when the same stage already has Super-Linter results for the same Gitleaks version and scope.
+The lint and format commands cover `src`, `tools`, `e2e`, root `*.mjs` files and the Oxlint config. You can skip ESLint, Biome and Prettier. Super-Linter is optional. Use `npm.cmd run security -- --deps-only` only when the same stage already has Super-Linter results for the same Gitleaks version and scope.
 
 ## Make a change
 
 Start with the test closest to your change, then run the full suite. The [npm scripts](package.json) define the order. [desk.mjs](tools/desk.mjs) manages the services and compares the contract.
 
 - Run `npm test` for filtering and API response validation. With the same database and API already running, use `npm run verify`. Restart the API after Rust changes.
-- To run the missing-amounts regression test, keep the database and API running. Run `npm run build`, then `npm run e2e -- -g 過期`. The last argument matches the Traditional Chinese test title.
+- In PowerShell, list the two cases with `npm.cmd run e2e -- --list -g F-01`. With the database and API running, run `npm run build` followed by `npm.cmd run e2e -- -g F-01`. F-01a/b check the name and amount together. F-01c covers a stale response.
 - For an intentional contract change, run `npm run contract:write` against the running database. Review [OpenAPI](openapi.json), [TypeScript types](schema.d.ts), the [response validator](src/api.ts) and [tests](src/customer.test.mjs) together.
 - Run the separate security checks below before shipping code. On Windows x64, skip the installer if Gitleaks and cargo-audit are on your PATH.
 
