@@ -1,0 +1,49 @@
+{
+  "name": "desk-vite",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "db:up": "node tools/desk.mjs up",
+    "db:down": "node tools/desk.mjs down",
+    "api": "node tools/desk.mjs serve",
+    "api:test": "node tools/desk.mjs test",
+    "sqlx:write": "node tools/desk.mjs sqlx",
+    "contract:check": "node tools/desk.mjs check",
+    "contract:write": "node tools/desk.mjs write",
+    "dev": "vite --host 127.0.0.1 --port 5173 --strictPort",
+    "start": "vite preview",
+    "lint": "oxlint src tools e2e *.mjs oxlint.config.ts",
+    "fmt": "oxfmt --check src tools e2e *.mjs oxlint.config.ts",
+    "check": "tsc --noEmit",
+    "test": "node --test \"src/**/*.test.mjs\"",
+    "build": "npm run check && vite build",
+    "e2e": "playwright test",
+    "security": "node tools/security.mjs",
+    "verify:all": "node tools/desk.mjs all",
+    "verify": "npm run api:test && npm run contract:check && npm run lint && npm run fmt && npm test && npm run build && npm run e2e"
+  },
+  "dependencies": {
+    "clsx": "2.1.1",
+    "openapi-fetch": "^0.15.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "tailwind-merge": "^3.3.0"
+  },
+  "devDependencies": {
+    "@cloudflare/oxlint-config": "0.4.0",
+    "@playwright/test": "1.66.1",
+    "@tailwindcss/postcss": "^4.1.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.0.0",
+    "openapi-typescript": "7.13.0",
+    "oxfmt": "0.85.0",
+    "oxlint": "1.97.0",
+    "postcss": "^8.5.0",
+    "tailwindcss": "^4.1.0",
+    "tsrs": "7.1.0",
+    "typescript": "~5.9.3",
+    "vite": "8.4.6"
+  }
+}

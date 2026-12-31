@@ -1,0 +1,9 @@
+\getenv reader_password HARBOR_DB_PASSWORD
+CREATE ROLE harbor_reader LOGIN PASSWORD :'reader_password'
+    NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+REVOKE CREATE, TEMPORARY ON DATABASE desk FROM PUBLIC;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT CONNECT ON DATABASE desk TO harbor_reader;
+GRANT USAGE ON SCHEMA public TO harbor_reader;
+GRANT SELECT ON customers, orders TO harbor_reader;
+ALTER ROLE harbor_reader SET statement_timeout = '3s';
