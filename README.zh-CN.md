@@ -1,10 +1,47 @@
 # Harbor · 管理系统起始项目
 
-[English](README.md) · **简体中文** · [繁體中文](README.zh-TW.md)
+[繁體中文](README.md) · **简体中文** · [English](README.en.md)
 
 Harbor 用一份只读客户名册串起 Vite、React、Tailwind CSS、Rust Axum、SQLx 和 PostgreSQL。你可以搜索客户名称，通过网址分享状态筛选条件，并查看符合条件的订单总额。
 
 **仅供本地演示。** 请使用示例数据。项目没有登录、用户级授权或持久化存储，请勿对外开放服务或接入真实客户数据。
+
+[缘起](#缘起) · [设计取舍](#设计取舍) · [可执行的约束](#可执行的约束) · [Lint 与格式](#lint-与格式) · [快速验收](#在全新环境中验收) · [开发手册](docs/guide.md)
+
+## 缘起
+
+Harbor 从一个管理后台原型开始。我们想知道，当开发者或 AI Agent 改动一个字段时，项目能不能在交付前指出哪里出了问题？
+
+实验中，API 把 `total` 改成 `order_total`，前端仍然使用旧的 TypeScript 声明。类型检查和构建都通过了，打开名册，六笔金额却全是空白。编译器看到的类型和代码彼此吻合，实际发到浏览器的数据已经变了。
+
+这个案例决定了 Harbor 要保留什么。只做一份名册，让一笔订单从数据库到界面都有办法核对。你可以先跑通示例，再用自己的第一个业务功能替换它。
+
+## 设计取舍
+
+我们用相同的 API、数据和操作场景比较过 Next.js App Router 和 Vite + React。两轮 Agent 完成任务的速度排名互换，没有足够证据判定哪一套开发更快。这份名册可以在浏览器中加载数据，选 Vite 后，前端可以直接构建为静态文件，后端只需维护 Axum。如果首屏 HTML 必须包含数据，再评估服务端渲染。
+
+| 跟踪一笔订单 | 设计决定和理由 |
+| --- | --- |
+| 1. PostgreSQL 汇总 | [SQLx 查询](api/src/main.rs)用 `LEFT JOIN` 保留没有订单的客户，`COALESCE` 把空值转成 0。编译时核对 SQL，测试再确认第 6 位客户仍在名册中。 |
+| 2. Axum 返回数据 | `GET /api/customers` 返回 Rust 的 `Customer`。utoipa 生成 [OpenAPI](openapi.json)，openapi-typescript 生成 [TypeScript 声明](schema.d.ts)，前后端共用一份字段定义。 |
+| 3. 浏览器接收 JSON | [API 入口](src/api.ts)用 openapi-fetch 发送请求，验证实际字段、单笔金额和总和的安全整数范围，再把数据交给界面。 |
+| 4. React 显示名册 | [筛选函数](src/filters.ts)先取状态和名称搜索的交集，只汇总可见行。[界面](src/screen.tsx)使用 Tailwind CSS 和 shadcn Input，网址只保存状态筛选。 |
+
+这个做法假设浏览器拿到完整名册。如果以后分页，先定义“合计”是当前页小计还是所有符合条件的总额。直接在 SQL 中加 `LIMIT` 会改变数字的含义。
+
+## 可执行的约束
+
+Harbor 借鉴 Lauren Tan（土豆姐，[@poteto](https://github.com/poteto)）在 [pstack](https://github.com/cursor/plugins/blob/main/harness/pstack/claude-code/skills/poteto-mode/SKILL.md) 中把经验写进程序结构的做法。这里把它称为**可执行的约束**。遇到真实错误，先复现，再选一个能准确识别它的检查。修复后用同一个案例证明错误输入会被拦截，合法数据照常通过。下次换人或换 Agent，运行同一个命令就能验证。
+
+怎么选检查？能用类型表达的字段关系交给编译器。反复出现、能从代码识别的写法交给 lint。外部数据在入口验证，只有用户操作才能看出的错误就补浏览器测试。
+
+回到那六笔空白金额，Harbor 分三处检查。
+
+1. **提交的契约是否过期？** `npm run contract:check` 从 Rust 重新生成规范和类型，在内存中比对两份文件。发现差异就失败，保留原文件供审查。
+2. **运行中的 API 发来了什么？** [响应测试](src/customer.test.mjs)逐一移除必填字段、替换错误类型，并测试合法的 0 元和超出范围的金额。
+3. **用户会看到什么？** [Playwright 回归测试](e2e/customers.spec.mjs)让 API 只返回 `order_total` 作为金额字段，确认界面显示「暫時無法載入客戶」并隐藏表格。
+
+同样的原则也用在[只读权限](api/src/security.rs)。API 启动前检查数据库角色。测试实际发出一条不会命中数据的 `UPDATE`，确认 PostgreSQL 拒绝写入。要让不同用户共用系统，还需另外实现身份验证和数据访问授权。
 
 ## 在全新环境中验收
 
@@ -34,9 +71,30 @@ npm 锁文件使用 `registry.npmmirror.com`。如果 WSL 无法连接 crates.io
 
 在两个终端按 Ctrl+C，然后运行 `npm run db:down`。容器停止后数据可能丢失。请勿提交 `.env.harbor`。
 
+## Lint 与格式
+
+本地需要两个 linter。**Oxlint** 检查 JS／TS，**Clippy** 检查 Rust。`npm ci` 会按锁文件安装前端工具。在 WSL 使用 rustup 的开发者可用 `rustup component add clippy rustfmt` 补齐 Rust 工具。项目不依赖全局 AI 技能。
+
+| 用途 | 工具和配置 | 运行方式 |
+| --- | --- | --- |
+| JS／TS lint | [Oxlint](oxlint.config.ts) 继承 `@cloudflare/oxlint-config`，额外启用下方两条错误规则 | `npm run lint` |
+| 前端格式 | [Oxfmt](.oxfmtrc.json) 只检查格式，保留导入顺序 | `npm run fmt` |
+| Rust 格式和 lint | rustfmt 检查格式，Clippy 检查所有目标并将警告视为错误，随后运行 Rust 测试 | `npm run api:test`，需要已启动的示例数据库 |
+| 类型和契约 | `tsc --noEmit` 检查前端，SQLx 在 Rust 编译时核对查询，契约检查核对生成文件 | `npm run check`、`npm run contract:check`，后者需要数据库 |
+
+两条加强规则保留代码已经知道的类型信息。
+
+- `quality/no-known-value-widening` 会拦下 `const sample: unknown = { total: 100 }`。让 TypeScript 推断已知值，把 `unknown` 留给需要验证的外部输入。
+- `quality/no-object-parameters` 会拦下 `row: object` 这种过宽的参数。名册内部可直接使用 `row: Customer`，让编译器检查字段。
+
+Lint 和格式检查覆盖 `src`、`tools`、`e2e`、根目录的 `*.mjs` 和 Oxlint 配置文件。无须再安装 ESLint、Biome 或 Prettier。Super-Linter 是可选项，只有同一阶段已有相同版本、相同范围的 Gitleaks 证据时，才用 `npm run security -- --deps-only` 跳过重复扫描。
+
 ## 修改与交付
 
+日常开发先运行与改动最相关的测试，再做完整验收。[npm scripts](package.json) 定义检查顺序，[desk.mjs](tools/desk.mjs) 负责服务启停和契约比对。
+
 - 用 `npm test` 检查筛选和 API 响应验证。同一套数据库和 API 已经运行时，执行 `npm run verify`。修改 Rust 后先重启 API。
+- 想看空白金额的回归案例，可以在数据库和 API 运行时先执行 `npm run build`，再执行 `npm run e2e -- -g 過期`。
 - 确定要变更契约时，在数据库运行期间执行 `npm run contract:write`，同时核对 [OpenAPI](openapi.json)、[TypeScript 类型](schema.d.ts)、[响应验证](src/api.ts)和[测试](src/customer.test.mjs)。
 - 交付前单独运行以下安全扫描。Windows x64 如果已能从 PATH 运行 Gitleaks 和 cargo-audit，可跳过安装命令。
 
