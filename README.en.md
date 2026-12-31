@@ -8,6 +8,8 @@ Harbor is a small, read-only customer directory. Search by name, share a status 
 
 [Origins](#origins) · [Design choices](#design-choices) · [Executable constraints](#executable-constraints) · [Lint and formatting](#lint-and-formatting) · [Quick start](#verify-a-fresh-checkout) · [Development guide](docs/guide.md)
 
+Diagrams　[System architecture](#system-architecture) · [Development workflow](#development-workflow) · [Automated verification](#automated-verification)
+
 ## Origins
 
 Harbor started with a question about an admin dashboard. When a developer or an AI agent changes one field, can the project tell us what broke before we ship?
@@ -19,6 +21,29 @@ That experiment set the scope of Harbor. A single directory lets you trace an or
 ## Design choices
 
 We compared Next.js App Router and Vite + React with the same API, data and user tasks. The faster framework for the agent task changed between rounds, so the experiment gave us no clear winner on development speed. This directory can load data in the browser. Vite lets us ship static frontend files and run just the Axum backend. Revisit server rendering if the initial HTML must contain data.
+
+### System architecture
+
+Vite proxies the browser’s `GET /api/customers` request to Axum. Solid arrows trace the data back to the screen. Dotted arrows show how Rust supplies types at compile time.
+
+```mermaid
+flowchart TD
+    accTitle: System architecture
+    accDescr: Axum reads PostgreSQL via SQLx. React shows validated rows or an error. Rust also supplies TypeScript types through OpenAPI.
+    DB[("PostgreSQL<br/>customers + orders")] -->|SQLx · read only| API["Axum · Rust Customer"]
+    API -->|JSON| Guard{"src/api.ts<br/>Valid response?"}
+    Guard -->|No| Error["Show error, hide table"]
+    Guard -->|Yes| View["React · filter and sum"]
+    API -.->|utoipa| Spec["openapi.json"]
+    Spec -.->|openapi-typescript| Types["schema.d.ts"]
+    Types -.->|Customer| View
+    class API,View primary
+    class Spec,Types artifact
+    class Error caution
+    classDef primary fill:#115e59,stroke:#2dd4bf,color:#fff
+    classDef artifact fill:#1e3a5f,stroke:#60a5fa,color:#fff
+    classDef caution fill:#883914,stroke:#fb923c,color:#fff
+```
 
 | Follow an order | What happens and why |
 | --- | --- |
@@ -43,6 +68,29 @@ Three checks address the missing amounts at different points.
 
 The same principle applies to [read-only access](api/src/security.rs). The API checks the database role at startup. A test issues an `UPDATE` that matches no rows and verifies that PostgreSQL rejects it. Sharing the app with other users still requires authentication and data access controls.
 
+### Development workflow
+
+Describe one normal case and one boundary case. For a bug, make the check fail on the original defect before changing the implementation.
+
+```mermaid
+flowchart TD
+    accTitle: Development workflow
+    accDescr: Reproduce bugs or specify new behavior. Repeat targeted checks until they pass, then run full verification and security scans before review.
+    Base["Record baseline and goals"]
+    Base -->|Bug| Bug["Reproduce the bug<br/>Add a test or lint rule"]
+    Base -->|Feature| Feature["Define the expected<br/>UI or API result"]
+    Bug --> Edit["Update affected code<br/>and contracts"]
+    Feature --> Edit
+    Edit --> Test{"Checks pass?"}
+    Test -->|No| Edit
+    Test -->|Yes| Check["Replay the scenario<br/>Verify and scan"]
+    Check -->|Pass| Review["Review diff and results"]
+    class Base,Review primary
+    class Bug,Feature artifact
+    classDef primary fill:#115e59,stroke:#2dd4bf,color:#fff
+    classDef artifact fill:#1e3a5f,stroke:#60a5fa,color:#fff
+```
+
 ## Verify a fresh checkout
 
 Use PowerShell 7 on Windows with Node.js 24, Docker Desktop with Compose, Microsoft Edge and WSL running Ubuntu-24.04. Install Rust, Clippy, rustfmt and a C linker in WSL. Windows and WSL must be able to reach each other over loopback. Set `HARBOR_WSL` if your distribution has a different name.
@@ -57,6 +105,31 @@ npm run verify:all
 Leave ports `55483`, `39171` and `4173` free. The command starts a temporary database and API, checks SQL and the OpenAPI contract, runs lint, formatting and tests, then builds the UI and exercises it in Edge. It shuts down its own services on success or test failure. Exit code `0` means the checks passed.
 
 The npm lockfile uses `registry.npmmirror.com`. See section 02 of the [development guide](docs/guide.md) for the Cargo cache fallback when WSL cannot reach crates.io. The guide and sample UI use Traditional Chinese.
+
+### Automated verification
+
+Both entry points run the same checks and stop at the first failure. Only `verify:all` cleans up the services it starts, even on test failure. Run `npm run security` separately before delivery.
+
+```mermaid
+flowchart TD
+    accTitle: Automated verification
+    accDescr: Temporary and existing services use the same Rust, contract, frontend, build and browser checks. Review delivery once both verification and the independent security scans pass.
+    Cold["npm run verify:all<br/>Check ports and start<br/>temporary DB and API"]
+    Cold -->|Ready| Verify["npm run verify"]
+    Live["DB and API running"] --> Verify
+    Verify --> Rust["api:test<br/>rustfmt → Clippy<br/>→ cargo test"]
+    Rust --> Contract["contract:check<br/>OpenAPI + TypeScript"]
+    Contract --> Lint["lint → fmt → npm test<br/>Oxlint → Oxfmt → Node"]
+    Lint --> Browser["build → e2e<br/>tsc → Vite → Playwright"]
+    Scan["npm run security"] --> Secrets["Gitleaks"]
+    Secrets --> Deps["npm audit → cargo-audit"]
+    Browser -->|Tests pass| Done["Review for delivery"]
+    Deps -->|Scans pass| Done
+    class Verify,Scan primary
+    class Done artifact
+    classDef primary fill:#115e59,stroke:#2dd4bf,color:#fff
+    classDef artifact fill:#1e3a5f,stroke:#60a5fa,color:#fff
+```
 
 ## Try the directory
 
