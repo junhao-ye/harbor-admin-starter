@@ -8,7 +8,7 @@ Harbor 用一份只读客户名册串起 Vite、React、Tailwind CSS、Rust Axum
 
 [缘起](#缘起) · [设计取舍](#设计取舍) · [可执行的约束](#可执行的约束) · [Lint 与格式](#lint-与格式) · [快速验收](#在全新环境中验收) · [开发手册](docs/guide.md)
 
-图解　[系统架构](#系统架构) · [开发 Workflow](#开发-workflow) · [自动化验证流程](#自动化验证流程)
+图解　[产品需求探索](#产品需求探索) · [系统架构](#系统架构) · [开发 Workflow](#开发-workflow) · [自动化验证流程](#自动化验证流程)
 
 ## 缘起
 
@@ -18,18 +18,47 @@ Harbor 从一个管理后台原型开始。我们想知道，当开发者或 AI 
 
 这个案例决定了 Harbor 要保留什么。只做一份名册，让一笔订单从数据库到界面都有办法核对。你可以先跑通示例，再用自己的第一个业务功能替换它。
 
+## 产品需求探索
+
+“帮我找出有订单的客户”听起来像一个筛选器。先问运营人员上次为什么要找这些人。如果要通知所有下过单的人，一笔零元订单也可能算数。如果要找有消费金额的人，名单就不同。
+
+规划 MVP 或规则有歧义时，从最近的事件、现行做法和决策记录找证据。可以用 `product-requirements-discovery` 辅助访谈，也可以直接用下表。只改明确的文案可直接核对差异。
+
+```mermaid
+flowchart TD
+    accTitle: 产品需求探索
+    accDescr: 从用户目标和现状找出本期范围。用具体反例澄清分歧，只有确认的规则才转成验收案例。
+    Goal["谁在什么场景下<br/>要得到什么结果？"] --> Scope["走一遍现有流程<br/>划定本期范围"]
+    Scope --> Rule{"规则已确认？"}
+    Rule -->|否| Pending["F-02 · 待定<br/>零元订单算吗？"]
+    Pending -->|取得决议| Scope
+    Rule -->|是| Ready["记录规则和依据<br/>如 F-01 可见行合计"]
+    Ready --> Cases["关联来源和验收案例<br/>正常、边界、拒绝"]
+    class Goal,Cases primary
+    class Ready artifact
+    class Pending caution
+    classDef primary fill:#115e59,stroke:#2dd4bf,color:#fff
+    classDef artifact fill:#1e3a5f,stroke:#60a5fa,color:#fff
+    classDef caution fill:#883914,stroke:#fb923c,color:#fff
+```
+
+| 功能和依据 | 可观察结果 | 下一步 |
+| --- | --- | --- |
+| F-01 已实现 · [名册示例](api/seed.sql) | 选择「啟用」后搜索 `atlas`，只见 Atlas Studio，合计 100 元。切换到「停用」后只见 Atlas Trading，合计 65 元。 | 用 [Node](src/filters.test.mjs) 核对交集，用 [Edge](e2e/customers.spec.mjs) 核对界面。 |
+| F-02 待定草案 · [查询](api/src/main.rs) | 无订单和一笔零元订单的 `total` 都是 0。 | 请业务负责人决定谁应入选，再决定是否需要新增字段。尚未提供此筛选。 |
+
 ## 设计取舍
 
 我们用相同的 API、数据和操作场景比较过 Next.js App Router 和 Vite + React。两轮 Agent 完成任务的速度排名互换，没有足够证据判定哪一套开发更快。这份名册可以在浏览器中加载数据，选 Vite 后，前端可以直接构建为静态文件，后端只需维护 Axum。如果首屏 HTML 必须包含数据，再评估服务端渲染。
 
 ### 系统架构
 
-读取名册时，Vite 把浏览器的 `GET /api/customers` 转发给 Axum。实线跟踪数据如何返回界面，虚线跟踪 Rust 如何提供编译时类型。
+读取名册时，Vite 把浏览器的 `GET /api/customers` 转发给 Axum。实线跟踪数据如何返回界面，虚线表示生成的类型，粗箭头指向验收界面的测试。
 
 ```mermaid
 flowchart TD
     accTitle: 系统架构
-    accDescr: Axum 通过 SQLx 读取 PostgreSQL。React 只显示通过验证的数据，否则显示错误。Rust 另通过 OpenAPI 生成 TypeScript 类型。
+    accDescr: Axum 通过 SQLx 读取 PostgreSQL。React 只显示通过验证的数据，否则显示错误。Rust 另通过 OpenAPI 生成 TypeScript 类型。 Edge 核对 F-01 的界面。
     DB[("PostgreSQL<br/>customers + orders")] -->|SQLx · 只读查询| API["Axum · Rust Customer"]
     API -->|JSON| Guard{"src/api.ts<br/>数据有效？"}
     Guard -->|否| Error["显示错误，隐藏表格"]
@@ -37,8 +66,9 @@ flowchart TD
     API -.->|utoipa| Spec["openapi.json"]
     Spec -.->|openapi-typescript| Types["schema.d.ts"]
     Types -.->|Customer| View
+    View ==>|F-01 · 界面验收| Proof["Playwright · Edge<br/>Atlas Studio · 100"]
     class API,View primary
-    class Spec,Types artifact
+    class Spec,Types,Proof artifact
     class Error caution
     classDef primary fill:#115e59,stroke:#2dd4bf,color:#fff
     classDef artifact fill:#1e3a5f,stroke:#60a5fa,color:#fff
@@ -70,22 +100,20 @@ Harbor 借鉴 Lauren Tan（土豆姐，[@poteto](https://github.com/poteto)）�
 
 ### 开发 Workflow
 
-先用一个正常例和一个边界例描述预期行为。修复 Bug 时，先让检查因原来的缺陷失败，再动手修正。
+以 F-01 为例，先在[筛选函数](src/filters.ts)的测试中证明停用客户不会混入启用名单，再重跑实际界面。修复 Bug 时先让现有或新增的案例因原缺陷失败。如果只改前端筛选，API 契约应保持不变。 [开发手册第 05 节](docs/guide.md#discovery)
 
 ```mermaid
 flowchart TD
     accTitle: 开发 Workflow
-    accDescr: 修复先复现，新功能先定义结果。修改后重跑正反例，失败就修正，通过后做完整验收和扫描，再审查差异。
-    Base["记录现状和验收条件"]
-    Base -->|修复| Bug["复现错误<br/>补回归测试或 lint"]
-    Base -->|新功能| Feature["定义界面或 API 的<br/>预期结果"]
-    Bug --> Edit["只改必要的代码和契约"]
-    Feature --> Edit
-    Edit --> Test{"正反例通过？"}
+    accDescr: 新功能从已确认案例开始，修复先复现。用测试或约束落实规则，修改后重跑案例。完整验收和扫描都通过后，检查差异和证据。
+    Feature["新功能<br/>确认需求和验收案例"] --> Rule["选择可执行的约束<br/>类型、数据限制或测试"]
+    Bug["修复<br/>复现错误并保留错例"] --> Rule
+    Rule --> Edit["只改相关代码<br/>契约变更先比对差异"]
+    Edit --> Test{"正反例符合预期？"}
     Test -->|否| Edit
-    Test -->|是| Check["重跑原场景<br/>完整验收和安全扫描"]
-    Check -->|通过| Review["审查差异，附上结果"]
-    class Base,Review primary
+    Test -->|是| Check["原路复验<br/>完整验收和安全扫描"]
+    Check -->|通过| Review["核对变更和验收证据"]
+    class Rule,Review primary
     class Bug,Feature artifact
     classDef primary fill:#115e59,stroke:#2dd4bf,color:#fff
     classDef artifact fill:#1e3a5f,stroke:#60a5fa,color:#fff
@@ -108,12 +136,12 @@ npm 锁文件使用 `registry.npmmirror.com`。如果 WSL 无法连接 crates.io
 
 ### 自动化验证流程
 
-两种入口共用同一套验收，任一步失败就停止。只有 `verify:all` 会清理自己启动的服务，测试失败时也会清理。`npm run security` 需要在交付前单独运行。
+两种入口共用同一套验收，任一步失败就停止。只有 `verify:all` 会清理自己启动的服务，测试失败时也会清理。`npm run security` 需要在代码交付前单独运行。
 
 ```mermaid
 flowchart TD
     accTitle: 自动化验证流程
-    accDescr: 临时服务和现有服务都依次验证 Rust、契约、前端质量、测试、构建和浏览器行为。单独运行机密和依赖扫描，两项都通过后才审查交付。
+    accDescr: 临时服务和现有服务都依次验证 Rust、契约、前端质量、测试、构建和浏览器行为。单独运行机密和依赖扫描，交付者核对两组结果是否覆盖最终版本，缺漏时重跑。
     Cold["npm run verify:all<br/>检查端口<br/>启动临时 DB 和 API"]
     Cold -->|就绪| Verify["npm run verify"]
     Live["已有运行中的 DB 和 API"] --> Verify
@@ -123,13 +151,20 @@ flowchart TD
     Lint --> Browser["build → e2e<br/>tsc → Vite → Playwright"]
     Scan["npm run security"] --> Secrets["Gitleaks"]
     Secrets --> Deps["npm audit → cargo-audit"]
-    Browser -->|验收通过| Done["交付前审查"]
-    Deps -->|扫描通过| Done
+    Browser -->|验收通过| Evidence{"覆盖最终变更？"}
+    Deps -->|扫描通过| Evidence
+    Evidence -->|否| Again["重跑受影响的检查"]
+    Again --> Evidence
+    Evidence -->|是| Done["附证据供审查"]
     class Verify,Scan primary
     class Done artifact
+    class Again caution
+    classDef caution fill:#883914,stroke:#fb923c,color:#fff
     classDef primary fill:#115e59,stroke:#2dd4bf,color:#fff
     classDef artifact fill:#1e3a5f,stroke:#60a5fa,color:#fff
 ```
+
+最后的版本核对由交付者完成。测试后如果修改了 `src/filters.ts`，旧报告和旧 `dist` 都无法证明新界面正确。重新验证后，记录版本、检查范围和未完成项。
 
 ## 试用客户名册
 

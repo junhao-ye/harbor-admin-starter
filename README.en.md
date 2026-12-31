@@ -8,7 +8,7 @@ Harbor is a small, read-only customer directory. Search by name, share a status 
 
 [Origins](#origins) · [Design choices](#design-choices) · [Executable constraints](#executable-constraints) · [Lint and formatting](#lint-and-formatting) · [Quick start](#verify-a-fresh-checkout) · [Development guide](docs/guide.md)
 
-Diagrams　[System architecture](#system-architecture) · [Development workflow](#development-workflow) · [Automated verification](#automated-verification)
+Diagrams　[Product discovery](#product-discovery) · [System architecture](#system-architecture) · [Development workflow](#development-workflow) · [Automated verification](#automated-verification)
 
 ## Origins
 
@@ -18,18 +18,47 @@ In a prototype, we renamed `total` to `order_total` in the API and left the old 
 
 That experiment set the scope of Harbor. A single directory lets you trace an order all the way to the screen. Run the example first, then replace it with your first business feature.
 
+## Product discovery
+
+“Show customers with orders” sounds like a filter. Ask the operator what they needed the list for last time. A customer with a zero-value order may need an order notice but would fall outside a list of customers with positive spending.
+
+For an MVP or an ambiguous rule, start with a recent incident, the current process and any recorded decisions. The optional `product-requirements-discovery` skill can guide an interview. The table below also works on its own. For a wording fix, check the diff directly.
+
+```mermaid
+flowchart TD
+    accTitle: Product discovery
+    accDescr: Identify the user, goal, workflow and scope. Resolve conflicting rules with a concrete example before writing acceptance cases.
+    Goal["Who needs what result<br/>and when?"] --> Scope["Walk the current process<br/>Set the MVP scope"]
+    Scope --> Rule{"Rule agreed?"}
+    Rule -->|No| Pending["F-02 · Open question<br/>Does a free order count?"]
+    Pending -->|Decision recorded| Scope
+    Rule -->|Yes| Ready["Record rule and source<br/>e.g. F-01 visible total"]
+    Ready --> Cases["Link evidence to cases<br/>Success, limits, rejection"]
+    class Goal,Cases primary
+    class Ready artifact
+    class Pending caution
+    classDef primary fill:#115e59,stroke:#2dd4bf,color:#fff
+    classDef artifact fill:#1e3a5f,stroke:#60a5fa,color:#fff
+    classDef caution fill:#883914,stroke:#fb923c,color:#fff
+```
+
+| Feature and evidence | Observable outcome | Next step |
+| --- | --- | --- |
+| F-01 Shipped · [sample data](api/seed.sql) | With 啟用 (active) selected, `atlas` shows only Atlas Studio, total 100. Switching to 停用 (inactive) shows only Atlas Trading, total 65. | Check the intersection in [Node](src/filters.test.mjs) and the screen in [Edge](e2e/customers.spec.mjs). |
+| F-02 Open proposal · [query](api/src/main.rs) | No orders and one zero-value order both produce `total` of 0. | Ask the product owner who qualifies before deciding whether to add a field. This filter is not available yet. |
+
 ## Design choices
 
 We compared Next.js App Router and Vite + React with the same API, data and user tasks. The faster framework for the agent task changed between rounds, so the experiment gave us no clear winner on development speed. This directory can load data in the browser. Vite lets us ship static frontend files and run just the Axum backend. Revisit server rendering if the initial HTML must contain data.
 
 ### System architecture
 
-Vite proxies the browser’s `GET /api/customers` request to Axum. Solid arrows trace the data back to the screen. Dotted arrows show how Rust supplies types at compile time.
+Vite proxies the browser’s `GET /api/customers` request to Axum. Solid arrows trace the data back to the screen. Dotted arrows show type generation. The thick arrow points to the browser check.
 
 ```mermaid
 flowchart TD
     accTitle: System architecture
-    accDescr: Axum reads PostgreSQL via SQLx. React shows validated rows or an error. Rust also supplies TypeScript types through OpenAPI.
+    accDescr: Axum reads PostgreSQL via SQLx. React shows validated rows or an error. Rust also supplies TypeScript types through OpenAPI. Edge checks F-01 on screen.
     DB[("PostgreSQL<br/>customers + orders")] -->|SQLx · read only| API["Axum · Rust Customer"]
     API -->|JSON| Guard{"src/api.ts<br/>Valid response?"}
     Guard -->|No| Error["Show error, hide table"]
@@ -37,8 +66,9 @@ flowchart TD
     API -.->|utoipa| Spec["openapi.json"]
     Spec -.->|openapi-typescript| Types["schema.d.ts"]
     Types -.->|Customer| View
+    View ==>|F-01 · UI check| Proof["Playwright · Edge<br/>Atlas Studio · 100"]
     class API,View primary
-    class Spec,Types artifact
+    class Spec,Types,Proof artifact
     class Error caution
     classDef primary fill:#115e59,stroke:#2dd4bf,color:#fff
     classDef artifact fill:#1e3a5f,stroke:#60a5fa,color:#fff
@@ -70,22 +100,20 @@ The same principle applies to [read-only access](api/src/security.rs). The API c
 
 ### Development workflow
 
-Describe one normal case and one boundary case. For a bug, make the check fail on the original defect before changing the implementation.
+For F-01, test the [filter function](src/filters.ts) to show that inactive customers stay out of the active list. Replay the same case in the browser. For a bug, reproduce the failure first. A filter-only change should leave the API contract unchanged. [Development guide, section 05 (Traditional Chinese)](docs/guide.md#discovery)
 
 ```mermaid
 flowchart TD
     accTitle: Development workflow
-    accDescr: Reproduce bugs or specify new behavior. Repeat targeted checks until they pass, then run full verification and security scans before review.
-    Base["Record baseline and goals"]
-    Base -->|Bug| Bug["Reproduce the bug<br/>Add a test or lint rule"]
-    Base -->|Feature| Feature["Define the expected<br/>UI or API result"]
-    Bug --> Edit["Update affected code<br/>and contracts"]
-    Feature --> Edit
-    Edit --> Test{"Checks pass?"}
+    accDescr: Use agreed cases for a feature or reproduce a bug. Encode the rule, change the affected code, then check expected and rejected inputs. Verify and scan before review.
+    Feature["Feature<br/>Agree on acceptance cases"] --> Rule["Encode the rule<br/>Types, constraints or tests"]
+    Bug["Bug fix<br/>Keep a failing example"] --> Rule
+    Rule --> Edit["Edit affected code<br/>Inspect contract changes"]
+    Edit --> Test{"Cases pass?"}
     Test -->|No| Edit
     Test -->|Yes| Check["Replay the scenario<br/>Verify and scan"]
     Check -->|Pass| Review["Review diff and results"]
-    class Base,Review primary
+    class Rule,Review primary
     class Bug,Feature artifact
     classDef primary fill:#115e59,stroke:#2dd4bf,color:#fff
     classDef artifact fill:#1e3a5f,stroke:#60a5fa,color:#fff
@@ -108,12 +136,12 @@ The npm lockfile uses `registry.npmmirror.com`. See section 02 of the [developme
 
 ### Automated verification
 
-Both entry points run the same checks and stop at the first failure. Only `verify:all` cleans up the services it starts, even on test failure. Run `npm run security` separately before delivery.
+Both entry points run the same checks and stop at the first failure. Only `verify:all` cleans up the services it starts, even on test failure. Run `npm run security` separately before shipping code.
 
 ```mermaid
 flowchart TD
     accTitle: Automated verification
-    accDescr: Temporary and existing services use the same Rust, contract, frontend, build and browser checks. Review delivery once both verification and the independent security scans pass.
+    accDescr: Temporary and existing services use the same Rust, contract, frontend, build and browser checks. Review both sets of results against the final revision and rerun affected checks if needed.
     Cold["npm run verify:all<br/>Check ports and start<br/>temporary DB and API"]
     Cold -->|Ready| Verify["npm run verify"]
     Live["DB and API running"] --> Verify
@@ -123,13 +151,20 @@ flowchart TD
     Lint --> Browser["build → e2e<br/>tsc → Vite → Playwright"]
     Scan["npm run security"] --> Secrets["Gitleaks"]
     Secrets --> Deps["npm audit → cargo-audit"]
-    Browser -->|Tests pass| Done["Review for delivery"]
-    Deps -->|Scans pass| Done
+    Browser -->|Tests pass| Evidence{"Current results?"}
+    Deps -->|Scans pass| Evidence
+    Evidence -->|No| Again["Rerun affected checks"]
+    Again --> Evidence
+    Evidence -->|Yes| Done["Attach results for review"]
     class Verify,Scan primary
     class Done artifact
+    class Again caution
+    classDef caution fill:#883914,stroke:#fb923c,color:#fff
     classDef primary fill:#115e59,stroke:#2dd4bf,color:#fff
     classDef artifact fill:#1e3a5f,stroke:#60a5fa,color:#fff
 ```
+
+The person preparing delivery checks the revision. If `src/filters.ts` changed after the run, the old report and `dist` cannot establish what the new UI shows. Recheck the change and record the revision, coverage and any gaps.
 
 ## Try the directory
 
