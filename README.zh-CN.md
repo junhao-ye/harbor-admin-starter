@@ -47,4 +47,8 @@ npm run security
 
 Gitleaks 扫描工作目录。npm 会将包名和版本发送到 `registry.npmjs.org`，cargo-audit 会更新 RustSec 公告数据库。退出码 `0` 表示通过，`1` 表示有发现，`2` 表示扫描未完成。扫描范围和 Super-Linter 分工见手册第 09–10 节。
 
+## 许可证
+
+Harbor 采用 [MIT 许可证](LICENSE)。
+
 shadcn Input 组件保留原有的 [MIT 许可声明](shadcn-license.md)。
