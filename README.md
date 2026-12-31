@@ -47,4 +47,8 @@ npm run security
 
 Gitleaks scans the working directory. npm sends package names and versions to `registry.npmjs.org` and cargo-audit updates the RustSec advisory database. Exit codes are `0` for a pass, `1` for findings and `2` for an incomplete scan. See sections 09–10 of the guide for coverage and Super-Linter integration.
 
+## License
+
+Harbor is released under the [MIT License](LICENSE).
+
 The shadcn Input component retains its [MIT notice](shadcn-license.md).
