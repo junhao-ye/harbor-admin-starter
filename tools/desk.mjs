@@ -6,6 +6,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import openapiTS, { astToString, COMMENT_HEADER } from "openapi-typescript";
+import { checkInputs, inputDigest } from "./checks.mjs";
 
 const action = process.argv[2];
 const secrets = ".env.harbor";
@@ -120,6 +121,7 @@ function compose(project, up) {
 }
 
 async function verifyAll() {
+  const inputs = inputDigest();
   await Promise.all(
     [55_483, 39_171, 4173].map(async (port) => {
       const probe = createConnection(port, "127.0.0.1");
@@ -188,9 +190,13 @@ async function verifyAll() {
     process.off("SIGINT", interrupt);
     process.off("SIGTERM", interrupt);
   }
+  checkInputs(inputs);
 }
 
 switch (action) {
+  case "confirm":
+    checkInputs(process.argv[3]);
+    break;
   case "all":
     await verifyAll();
     break;

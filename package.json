@@ -15,7 +15,7 @@
     "lint": "oxlint src tools e2e *.mjs oxlint.config.ts",
     "fmt": "oxfmt --check src tools e2e *.mjs oxlint.config.ts",
     "check": "tsc --noEmit",
-    "test": "node --test \"src/**/*.test.mjs\"",
+    "test": "node --test \"src/**/*.test.mjs\" \"tools/*.test.mjs\"",
     "build": "npm run check && vite build",
     "e2e": "playwright test",
     "security": "node tools/security.mjs",

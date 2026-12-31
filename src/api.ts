@@ -30,6 +30,9 @@ export async function customers(baseUrl: string): Promise<Array<Customer>> {
   if (!result.response.ok || !Array.isArray(rows) || !rows.every(isCustomer)) {
     throw new Error("Invalid customer response");
   }
+  if (new Set(rows.map((row) => row.id)).size !== rows.length) {
+    throw new Error("Invalid customer response: duplicate id");
+  }
   if (!Number.isSafeInteger(rows.reduce((sum, row) => sum + row.total, 0))) {
     throw new Error("Customer total exceeds safe integer range");
   }
